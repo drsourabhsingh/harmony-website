@@ -33,6 +33,9 @@ main{max-width:740px;margin-top:30px}.brand{gap:13px;margin:0 0 22px;align-items
 .wa-open{display:block;text-decoration:none;text-align:center;border-radius:10px;padding:13px;background:#187744;color:white;font-weight:700;margin:12px 0}
 .wa-method{margin-top:10px}.wa-status{font-size:14px;color:#175846;font-weight:600}
 a.cancel-link{display:block;text-align:center;color:#175846;margin:12px 0}
+
+.portal-notice{border:2px solid #26816b;background:#eaf7f1;border-radius:12px;padding:14px;margin:10px 0 16px;color:#123c31;font-size:14px;line-height:1.45}
+.portal-notice strong{display:block;font-weight:750}.portal-identity{display:flex;align-items:center;gap:10px;margin:11px 0}.portal-identity img{height:38px;width:38px;object-fit:contain;flex:none}.portal-name{font-size:15px;font-weight:800}.portal-number{font-size:17px;font-weight:800;letter-spacing:.2px}.portal-explain{font-size:13px;font-weight:600;margin:0}
 </style>
 </head>
 <body><main>
@@ -64,7 +67,11 @@ a.cancel-link{display:block;text-align:center;color:#175846;margin:12px 0}
       <div class="honeypot" aria-hidden="true"><label for="website">Website</label><input id="website" tabindex="-1" autocomplete="off"></div>
       <label class="consent"><input type="checkbox" id="consent" required><span>I agree that Harmony may use my name, contact details and appointment choice to manage this booking. Please do not enter medical history in this form.</span></label>
       <div class="field wa-method hidden" id="methodField"><label for="verifyMethod">Verify using</label><select id="verifyMethod"><option value="whatsapp">WhatsApp (recommended)</option><option value="email">Email</option></select></div>
-      <p id="waNotice" class="small hidden">Harmony uses a separate international WhatsApp verification number (+1) for booking verification. This is not our Jaipur clinic enquiry number. Send only the prefilled booking code, not medical details. Your appointment is not reserved until confirmed.</p>
+      <div id="waNotice" class="portal-notice hidden">
+        <strong>Your verification code will be shared with our official WhatsApp verification account:</strong>
+        <div class="portal-identity"><img id="portalLogo" alt="Harmony clinic logo"><div><div class="portal-name">HHPC International Verification Portal</div><div class="portal-number">+1 555-446-8805</div></div></div>
+        <p class="portal-explain">This is our separate international verification number (with a +1 country code), not our Jaipur clinic enquiry number. <strong style="margin:7px 0 4px">Important: Send the verification code from the same WhatsApp number you entered in this form.</strong> Send only the prefilled verification code. Do not share medical details or payment information.</p>
+      </div>
       <button id="sendCode" type="button" class="primary">Send email verification code</button>
       <div id="formStatus" class="status" role="status" aria-live="polite"></div>
       <div id="verifyBox" class="hidden">
@@ -72,17 +79,17 @@ a.cancel-link{display:block;text-align:center;color:#175846;margin:12px 0}
         <div class="field"><label for="code">Verification code</label><input id="code" type="text" maxlength="6" inputmode="numeric" autocomplete="one-time-code" placeholder="6-digit code"></div>
         <button id="confirm" class="primary" type="submit">Confirm appointment</button>
       </div>
-      <div class="wa-box hidden" id="waBox">
-        <h2>4. Verify your WhatsApp number</h2><p class="small">Open WhatsApp from the button below and send the prefilled message from the number you entered. Keep this page open and return after sending the message. The code expires after 10 minutes.</p>
-        <div id="waCode" class="wa-code"></div>
-        <button id="copyWa" class="secondary" type="button">Copy verification message</button>
-        <a id="openWa" class="wa-open" target="_blank" rel="noopener noreferrer">Open WhatsApp to verify</a>
-        <div id="waStatus" class="status" role="status" aria-live="polite">Waiting for your message…</div>
-        <button id="checkWa" class="secondary" type="button">Check confirmation</button>
-        <button id="stopWa" class="secondary" type="button">Cancel verification / change details</button>
-      </div>
       <p class="small" style="margin-top:10px">No payment is collected here. Please contact the clinic for changes or urgent concerns.</p>
     </form>
+      <div class="wa-box hidden" id="waBox">
+        <h2>4. Verify your WhatsApp number</h2><p class="small">Open WhatsApp from the button below and send the prefilled message from the number you entered. Return to this page after sending the message. Your verification can resume if you refresh this tab. The code expires after 10 minutes.</p>
+        <div id="waCode" class="wa-code hidden"></div>
+        <button id="copyWa" class="secondary hidden" type="button">Copy verification message</button>
+        <a id="openWa" class="wa-open hidden" target="_blank" rel="noopener noreferrer">Open WhatsApp to verify</a>
+        <div id="waStatus" class="status" role="status" aria-live="polite">Waiting for your message…</div>
+        <button id="checkWa" class="secondary" type="button">Check confirmation</button>
+        <button id="stopWa" class="secondary" type="button">Cancel verification / use email instead</button>
+      </div>
   </section>
   <section class="card hidden" id="resultCard">
     <div class="check">✓</div><h1>Appointment confirmed</h1><p id="resultIntro"></p>
@@ -144,7 +151,9 @@ if (window.top !== window.self) {
   throw new Error("Booking must be opened directly.");
 }
 const $=id=>document.getElementById(id);
-let departments=[],selectedTime="",verificationId="",verifiedEmail="",requestIndex=0,lastConfig=null,waReceiptKey="",waTimer=null,waGeneration=0,waInFlight=false,waStopping=false;
+let departments=[],selectedTime="",verificationId="",verifiedEmail="",requestIndex=0,lastConfig=null,waReceiptKey="",waTimer=null,waGeneration=0,waInFlight=false,waStopping=false,waStartedAt=0;
+const WA_SESSION="hhpc-wa-session-v2";
+$("portalLogo").src=document.querySelector(".clinic-logo").src;
 function status(id,message,error=false){const el=$(id);el.textContent=message||"";el.classList.toggle("error",error)}
 function errorText(error){return (error&&error.message?error.message:String(error||"Something went wrong.")).replace(/^Exception: /,"").replace(/^Error: /,"")}
 function option(select,value,text){const o=document.createElement("option");o.value=value;o.textContent=text;select.appendChild(o)}
@@ -165,48 +174,84 @@ function lockWaDetails(on){
  $("slots").querySelectorAll("button").forEach(b=>b.disabled=on);
  $("sendCode").disabled=on||!selectedTime;
 }
-function clearWa(){
+function rememberWa(){
+ try{sessionStorage.setItem(WA_SESSION,JSON.stringify({key:waReceiptKey,started:waStartedAt}))}catch{}
+}
+function forgetWa(){try{sessionStorage.removeItem(WA_SESSION)}catch{}}
+function showWaMessage(message){
+ if(!/^HHPC(?: VERIFY)? (?:\d{8}|[a-f0-9]{32})$/i.test(message||""))return;
+ $("waCode").textContent=message;
+ $("openWa").href="https://wa.me/15554468805?text="+encodeURIComponent(message);
+ for(const id of ["waCode","copyWa","openWa"])$(id).classList.remove("hidden");
+}
+function clearWa(keepSession=false){
  clearTimeout(waTimer);waTimer=null;waGeneration++;waReceiptKey="";waInFlight=false;waStopping=false;
  $("waBox").classList.add("hidden");$("stopWa").disabled=false;
+ for(const id of ["waCode","copyWa","openWa"])$(id).classList.add("hidden");$("waCode").textContent="";$("openWa").removeAttribute("href");
  $("checkWa").disabled=false;lockWaDetails(false);
+ if(!keepSession)forgetWa();
+}
+function initBooking(preferEmail=false,notice=""){
+ $("initialStatus").classList.remove("hidden");status("initialStatus","Loading booking options…");
+ apiRun().withSuccessHandler(c=>{populate(c);if(preferEmail){$("verifyMethod").value="email";updateMethod()}if(notice)status("formStatus",notice,true)})
+ .withFailureHandler(e=>{status("initialStatus",errorText(e),true);$("initialFallback").classList.remove("hidden")}).config();
+}
+function endWa(message,preferEmail=false){
+ const restored=$("form").classList.contains("hidden");
+ clearWa();
+ if(restored){initBooking(preferEmail,message);return}
+ if(preferEmail){$("verifyMethod").value="email";updateMethod()}
+ status("formStatus",message,true);loadSlots();
 }
 function pollWa(){
  if(!waReceiptKey||waInFlight||waStopping)return;
- clearTimeout(waTimer);const gen=waGeneration, key=waReceiptKey;
+ clearTimeout(waTimer);const gen=waGeneration,key=waReceiptKey;
  waInFlight=true;$("checkWa").disabled=true;
- const next=()=>{waInFlight=false;$("checkWa").disabled=false;waTimer=setTimeout(pollWa,8000)};
+ const next=()=>{waInFlight=false;$("checkWa").disabled=false;waTimer=setTimeout(pollWa,4000)};
  apiRun().withSuccessHandler(r=>{
    if(gen!==waGeneration||waStopping)return;
-   if(r.status==="confirmed"){clearWa();showReceipt(r.receipt);return}
+   if(r.status==="confirmed"){clearWa(true);showReceipt(r.receipt);return}
    if(r.status==="expired"||r.status==="unavailable"){
-      clearWa();status("formStatus",r.status==="expired"?"Verification expired. Please start again.":"The requested appointment is not available. Please select another slot or contact us.",true);loadSlots();return;
+      endWa(r.status==="expired"?"Verification expired or could not be recovered. If you already sent the code, check for confirmation or contact the clinic before booking again.":"The requested appointment is not available. Please choose another slot or contact us.");return;
    }
-   status("waStatus","Waiting for the message from your entered number…");next();
- }).withFailureHandler(()=>{if(gen!==waGeneration||waStopping)return;status("waStatus","Unable to check just now. We will retry.");next()}).checkWhatsApp(key);
+   if(r.message)showWaMessage(r.message);
+   status("waStatus",Date.now()-waStartedAt>25000?"Still waiting for verification. Check that you sent the message from the number entered. You can check again or cancel and use email.":"Waiting for the message from your entered number…");next();
+ }).withFailureHandler(()=>{if(gen!==waGeneration||waStopping)return;status("waStatus","Connection interrupted. Retrying confirmation; please do not submit another booking.");next()}).checkWhatsApp(key);
 }
 function startWa(){
  if(!validForm())return;
  const p=payload();resetVerification();lockWaDetails(true);
  status("formStatus","Creating secure verification code…");
  apiRun().withSuccessHandler(r=>{
-   waReceiptKey=r.receiptKey;waGeneration++;$("waCode").textContent=r.message;$("openWa").href=r.url;
+   waReceiptKey=r.receiptKey;waGeneration++;waStartedAt=Date.now();rememberWa();showWaMessage(r.message);
    $("waBox").classList.remove("hidden");status("formStatus","Send your WhatsApp verification message.");
    status("waStatus","Waiting for your message…");$("waBox").scrollIntoView({behavior:"smooth",block:"nearest"});pollWa();
  }).withFailureHandler(e=>{lockWaDetails(false);status("formStatus",errorText(e),true)}).requestWhatsApp(p);
+}
+function resumeWa(){
+ try{
+   const saved=JSON.parse(sessionStorage.getItem(WA_SESSION)||"null");
+   if(!saved||!/^([a-f0-9]{32})$/.test(saved.key)||!Number.isFinite(saved.started)||Date.now()-saved.started>1800000){forgetWa();return false}
+   waReceiptKey=saved.key;waStartedAt=saved.started;waGeneration++;
+   $("initialStatus").classList.add("hidden");$("waBox").classList.remove("hidden");
+   status("waStatus","Restoring your verification…");pollWa();return true;
+ }catch{forgetWa();return false}
 }
 function stopWa(){
  if(!waReceiptKey||waStopping)return;
  waStopping=true;clearTimeout(waTimer);$("stopWa").disabled=true;$("checkWa").disabled=true;
  apiRun().withSuccessHandler(r=>{
-   clearWa();if(r.status==="confirmed"){showReceipt(r.receipt);return}
-   status("formStatus","Verification cancelled. You can change your details.");loadSlots();
- }).withFailureHandler(e=>{waStopping=false;waInFlight=false;$("stopWa").disabled=false;$("checkWa").disabled=false;status("waStatus","Unable to cancel yet. Please try again.",true);pollWa()}).cancelWhatsAppRequest(waReceiptKey);
+   if(r.status==="confirmed"){clearWa(true);showReceipt(r.receipt);return}
+   if(r.status==="cancelled"){endWa("WhatsApp verification cancelled. You can now use email.",true);return}
+   endWa("Previous verification could not be recovered. If you already sent the code, check for confirmation or contact the clinic before booking again.",true);
+ }).withFailureHandler(()=>{waStopping=false;waInFlight=false;$("stopWa").disabled=false;$("checkWa").disabled=false;status("waStatus","Unable to cancel yet. Please try again.",true);pollWa()}).cancelWhatsAppRequest(waReceiptKey);
 }
 $("copyWa").addEventListener("click",async()=>{try{await navigator.clipboard.writeText($("waCode").textContent);status("waStatus","Message copied. Send it from WhatsApp.")}catch{const range=document.createRange();range.selectNodeContents($("waCode"));const sel=window.getSelection();sel.removeAllRanges();sel.addRange(range);status("waStatus","Select and copy the highlighted message.")}});
 $("checkWa").addEventListener("click",pollWa);
 $("stopWa").addEventListener("click",stopWa);
 $("verifyMethod").addEventListener("change",updateMethod);
 window.addEventListener("focus",()=>{if(waReceiptKey)pollWa()});
+document.addEventListener("visibilitychange",()=>{if(!document.hidden&&waReceiptKey)pollWa()});
 function setBusy(on){for(const id of ["sendCode","confirm"])$(id).disabled=on}
 function payload(){return {dept:$("department").value,mode:$("mode").value,date:$("date").value,start:selectedTime,name:$("patientName").value,phone:$("phone").value,email:$("email").value,consent:$("consent").checked,website:$("website").value,verificationId,code:$("code").value}}
 function validForm(){
@@ -229,8 +274,8 @@ function showReceipt(r){$("bookingCard").classList.add("hidden");$("resultCard")
 if(r.cancelUrl){$("cancelLink").href=r.cancelUrl;$("cancelLink").classList.remove("hidden")}else{$("cancelLink").classList.add("hidden");$("cancelLink").removeAttribute("href")}$("onlineNote").classList.toggle("hidden",r.mode!=="Online");window.scrollTo(0,0)}
 $("docSourabh").addEventListener("click",()=>{if($("department").value==="physio"){$("department").value="male";updateDepartment()}});$("docYogita").addEventListener("click",()=>{if($("department").value!=="physio"){$("department").value="physio";updateDepartment()}});$("department").addEventListener("change",updateDepartment);$("date").addEventListener("change",loadSlots);$("email").addEventListener("input",()=>{if(verificationId&&$("email").value.trim().toLowerCase()!==verifiedEmail){resetVerification();status("formStatus","Email changed. Request a new verification code.")}});
 $("sendCode").addEventListener("click",sendCode);$("form").addEventListener("submit",confirm);
-$("another").addEventListener("click",()=>{resetVerification();$("form").reset();$("resultCard").classList.add("hidden");$("bookingCard").classList.remove("hidden");setBusy(false);status("formStatus","");populate(lastConfig);window.scrollTo(0,0)});
+$("another").addEventListener("click",()=>{forgetWa();resetVerification();$("form").reset();$("resultCard").classList.add("hidden");$("bookingCard").classList.remove("hidden");setBusy(false);status("formStatus","");if(lastConfig)populate(lastConfig);else initBooking();window.scrollTo(0,0)});
 $("cancelButton").addEventListener("click",()=>{$("cancelButton").disabled=true;status("cancelStatus","Cancelling…");apiRun().withSuccessHandler(r=>{status("cancelStatus",r.message);$("cancelButton").classList.add("hidden")}).withFailureHandler(e=>{status("cancelStatus",errorText(e),true);$("cancelButton").disabled=false}).cancelBooking(CANCEL_TOKEN)});
-if(CANCEL_TOKEN){$("bookingCard").classList.add("hidden");$("cancelCard").classList.remove("hidden")}else{apiRun().withSuccessHandler(populate).withFailureHandler(e=>{status("initialStatus",errorText(e),true);$("initialFallback").classList.remove("hidden")}).config()}
+if(CANCEL_TOKEN){$("bookingCard").classList.add("hidden");$("cancelCard").classList.remove("hidden")}else if(!resumeWa()){initBooking()}
 </script>
 </body></html>
