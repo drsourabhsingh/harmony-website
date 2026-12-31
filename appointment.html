@@ -97,6 +97,12 @@ a.cancel-link{display:block;text-align:center;color:#175846;margin:12px 0}
     <p id="onlineNote" class="note hidden">For your online consultation, the clinic will contact you separately with consultation instructions.</p>
     <a class="wa-contact" href="https://wa.me/917878723265" target="_blank" rel="noopener noreferrer">Contact clinic on WhatsApp</a><button id="another" type="button" class="secondary">Book another appointment</button>
   </section>
+  <section class="card hidden" id="viewCard">
+    <h1>Appointment confirmation</h1>
+    <p id="viewStatus" role="status" aria-live="polite">Checking your confirmation…</p>
+    <button id="viewRetry" class="secondary hidden" type="button">Try again</button>
+    <a class="wa-contact" href="https://wa.me/917878723265" target="_blank" rel="noopener noreferrer">Contact clinic on WhatsApp</a>
+  </section>
   <section class="card hidden" id="cancelCard">
     <h1>Cancel appointment</h1><p>This will release your confirmed slot. Please confirm only if you no longer need this appointment.</p>
     <button id="cancelButton" class="primary" type="button">Yes, cancel my appointment</button><div id="cancelStatus" class="status" role="status"></div>
@@ -153,6 +159,9 @@ if (window.top !== window.self) {
 const $=id=>document.getElementById(id);
 let departments=[],selectedTime="",verificationId="",verifiedEmail="",requestIndex=0,lastConfig=null,waReceiptKey="",waTimer=null,waGeneration=0,waInFlight=false,waStopping=false,waStartedAt=0;
 const WA_SESSION="hhpc-wa-session-v2";
+const READ_ONLY_SESSION="hhpc-readonly-receipt-v3";
+let viewKey="";
+
 $("portalLogo").src=document.querySelector(".clinic-logo").src;
 function status(id,message,error=false){const el=$(id);el.textContent=message||"";el.classList.toggle("error",error)}
 function errorText(error){return (error&&error.message?error.message:String(error||"Something went wrong.")).replace(/^Exception: /,"").replace(/^Error: /,"")}
@@ -270,12 +279,66 @@ function populate(c){lastConfig=c;$("methodField").classList.toggle("hidden",!c.
 function sendCode(){if(method()==="whatsapp"){startWa();return}if(!validForm())return;setBusy(true);status("formStatus","Sending verification code…");resetVerification();const p=payload();apiRun().withSuccessHandler(res=>{setBusy(false);verificationId=res.verificationId;verifiedEmail=p.email.trim().toLowerCase();if($("email").value.trim().toLowerCase()!==verifiedEmail){resetVerification();status("formStatus","Email changed. Please request another code.",true);return;}$("verifyBox").classList.remove("hidden");$("sendCode").textContent="Resend verification code";status("formStatus",res.message);$("code").focus()}).withFailureHandler(err=>{setBusy(false);status("formStatus",errorText(err),true)}).requestCode(p)}
 function confirm(e){e.preventDefault();if(method()==="whatsapp"||waReceiptKey)return;if(!validForm())return;if(!verificationId||verifiedEmail!==$("email").value.trim().toLowerCase()){status("formStatus","Please verify your email first.",true);resetVerification();return}if(!/^\d{6}$/.test($("code").value.trim())){status("formStatus","Enter the six-digit code.",true);return}setBusy(true);status("formStatus","Securing your appointment…");apiRun().withSuccessHandler(showReceipt).withFailureHandler(err=>{setBusy(false);status("formStatus",errorText(err),true);if(/slot|no longer|just been booked/i.test(errorText(err)))loadSlots()}).book(payload())}
 function addReceipt(label,value){const row=document.createElement("div"),l=document.createElement("span"),v=document.createElement("strong");l.textContent=label;v.textContent=value;row.append(l,v);$("receipt").append(row)}
+function openReadOnlyReceipt(){
+  const p=new URLSearchParams(location.hash.slice(1));
+  const supplied=p.has("receipt");
+  if(supplied){
+    viewKey=p.get("receipt")||"";
+    try{sessionStorage.removeItem(READ_ONLY_SESSION)}catch{}
+    if(/^[a-f0-9]{64}$/.test(viewKey)){
+      try{
+        sessionStorage.setItem(READ_ONLY_SESSION,viewKey);
+        history.replaceState(null,"",location.pathname+location.search);
+      }catch{}
+    }
+  }else{
+    try{
+      const nav=performance.getEntriesByType("navigation")[0];
+      if(nav&&nav.type==="reload")viewKey=sessionStorage.getItem(READ_ONLY_SESSION)||"";
+      else sessionStorage.removeItem(READ_ONLY_SESSION);
+    }catch{}
+  }
+  if(!supplied&&!viewKey)return false;
+  $("bookingCard").classList.add("hidden");
+  $("viewCard").classList.remove("hidden");
+  fetchReadOnlyReceipt();
+  return true;
+}
+function fetchReadOnlyReceipt(){
+  $("viewRetry").classList.add("hidden");
+  $("viewStatus").textContent="Checking your confirmation…";
+  if(!/^[a-f0-9]{64}$/.test(viewKey)){
+    $("viewStatus").textContent="This confirmation link is invalid. Check your WhatsApp confirmation or contact the clinic.";
+    return;
+  }
+  apiRun().withSuccessHandler(r=>{
+    if(r.status==="confirmed"&&r.receipt){
+      $("viewCard").classList.add("hidden");
+      showReceipt(r.receipt);
+      $("another").classList.add("hidden");
+      $("cancelLink").classList.add("hidden");
+      $("cancelLink").removeAttribute("href");
+      $("emailResult").textContent="This is your read-only booking receipt. Save your reference; contact the clinic for any changes.";
+    }else if(r.status==="not_confirmed"){
+      $("viewStatus").textContent="This appointment is no longer marked confirmed. Please contact the clinic if you need help.";
+    }else if(r.status==="expired"){
+      $("viewStatus").textContent="This temporary link has expired or is no longer available. Your WhatsApp confirmation contains your appointment details. Contact the clinic if needed; do not book again just because a link expired.";
+    }else{
+      $("viewStatus").textContent="Unable to check your confirmation just now. Try again or contact the clinic.";
+      $("viewRetry").classList.remove("hidden");
+    }
+  }).withFailureHandler(()=>{
+    $("viewStatus").textContent="Unable to check your confirmation just now. Try again or contact the clinic.";
+    $("viewRetry").classList.remove("hidden");
+  }).checkWhatsApp(viewKey);
+}
+$("viewRetry").addEventListener("click",fetchReadOnlyReceipt);
 function showReceipt(r){$("bookingCard").classList.add("hidden");$("resultCard").classList.remove("hidden");$("receipt").replaceChildren();$("resultIntro").textContent="Please save your reference number.";addReceipt("Reference",r.id);addReceipt("Doctor",r.doctor);addReceipt("Date",readableDate(r.date));addReceipt("Time (IST)",r.time+" – "+r.end);addReceipt("Mode",r.mode);$("emailResult").textContent=r.channel==="whatsapp"?"Your number was verified and this appointment is confirmed. Save your reference. A WhatsApp reply may also arrive; this page is your booking receipt.":r.emailSent?"A confirmation email with your cancellation link has been sent. Check your inbox or spam folder.":"Your booking is confirmed, but the confirmation email could not be sent. Save this reference and call the clinic if you need to change it.";
 if(r.cancelUrl){$("cancelLink").href=r.cancelUrl;$("cancelLink").classList.remove("hidden")}else{$("cancelLink").classList.add("hidden");$("cancelLink").removeAttribute("href")}$("onlineNote").classList.toggle("hidden",r.mode!=="Online");window.scrollTo(0,0)}
 $("docSourabh").addEventListener("click",()=>{if($("department").value==="physio"){$("department").value="male";updateDepartment()}});$("docYogita").addEventListener("click",()=>{if($("department").value!=="physio"){$("department").value="physio";updateDepartment()}});$("department").addEventListener("change",updateDepartment);$("date").addEventListener("change",loadSlots);$("email").addEventListener("input",()=>{if(verificationId&&$("email").value.trim().toLowerCase()!==verifiedEmail){resetVerification();status("formStatus","Email changed. Request a new verification code.")}});
 $("sendCode").addEventListener("click",sendCode);$("form").addEventListener("submit",confirm);
 $("another").addEventListener("click",()=>{forgetWa();resetVerification();$("form").reset();$("resultCard").classList.add("hidden");$("bookingCard").classList.remove("hidden");setBusy(false);status("formStatus","");if(lastConfig)populate(lastConfig);else initBooking();window.scrollTo(0,0)});
 $("cancelButton").addEventListener("click",()=>{$("cancelButton").disabled=true;status("cancelStatus","Cancelling…");apiRun().withSuccessHandler(r=>{status("cancelStatus",r.message);$("cancelButton").classList.add("hidden")}).withFailureHandler(e=>{status("cancelStatus",errorText(e),true);$("cancelButton").disabled=false}).cancelBooking(CANCEL_TOKEN)});
-if(CANCEL_TOKEN){$("bookingCard").classList.add("hidden");$("cancelCard").classList.remove("hidden")}else if(!resumeWa()){initBooking()}
+if(CANCEL_TOKEN){$("bookingCard").classList.add("hidden");$("cancelCard").classList.remove("hidden")}else if(!openReadOnlyReceipt()&&!resumeWa()){initBooking()}
 </script>
 </body></html>
